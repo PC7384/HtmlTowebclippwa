@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Webclip / PWA launcher generator</title>
+<style>
+  body{font-family:system-ui,Arial;margin:18px;color:#111}
+  header{margin-bottom:12px}
+  .file{display:flex;gap:10px;align-items:center;padding:8px;border:1px solid #eee;margin-bottom:8px}
+  button{padding:6px 10px;cursor:pointer}
+  .hint{color:#666;font-size:0.9rem;margin-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Make a PWA webclip (launcher)</h1>
+  <p>Place this file in the same folder as your other .html files. If your server returns a directory listing this page will auto-find the .html files. Otherwise create a <code>files.json</code> (see example below).</p>
+</header>
+
+<main id="main">
+  <p>Looking for HTML pages…</p>
+</main>
+
+<div class="hint">
+  <strong>Notes:</strong>
+  <ul>
+    <li>After you download a generated launcher, open it in the browser and use <em>Add to Home Screen</em> (iOS Safari) or install via the browser (Android/Chrome). The launcher tries to make the installed app open fullscreen.</li>
+    <li>Chrome A2HS usually requires HTTPS (except on localhost). iOS uses apple meta tags so it will work from local files opened in Safari.</li>
+  </ul>
+</div>
+
+<script>
+async function tryListFromDirectory() {
+  try {
+    // Try fetching the current directory root. This works if your server returns an HTML directory listing.
+    const res = await fetch('./');
+    if (!res.ok) return null;
+    const txt = await res.text();
+    // Parse anchor tags from server directory listing
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(txt, 'text/html');
+    const anchors = Array.from(doc.querySelectorAll('a'));
+    const htmlFiles = anchors
+      .map(a => a.getAttribute('href'))
+      .filter(h => h && h.match(/\.html?$/i) && !h.includes('index.html'));
+    return Array.from(new Set(htmlFiles));
+  } catch (e) {
+    return null;
+  }
+}
+
+async function tryListFromFilesJson() {
+  try {
+    const res = await fetch('files.json');
+    if (!res.ok) return null;
+    const arr = await res.json();
+    if (!Array.isArray(arr)) return null;
+    return arr.filter(x => typeof x === 'string').map(String);
+  } catch (e) {
+    return null;
+  }
+}
+
+function renderList(files) {
+  const main = document.getElementById('main');
+  main.innerHTML = '';
+  if (!files || files.length === 0) {
+    main.innerHTML = `<p>No HTML files found automatically. Create a <code>files.json</code> with an array of filenames (e.g. ["page1.html","sub/page2.html"]) or edit this folder manually.</p>
+      <p>Example files.json:
+      <pre>["page1.html","page2.html","sub/other.html"]</pre></p>`;
+    return;
+  }
+  files.forEach(f => {
+    const el = document.createElement('div');
+    el.className = 'file';
+    const a = document.createElement('a');
+    a.href = f;
+    a.textContent = f;
+    a.target = '_blank';
+    const btn = document.createElement('button');
+    btn.textContent = 'Create PWA webclip';
+    btn.onclick = () => createAndDownloadLauncher(f);
+    el.append(a, btn);
+    main.appendChild(el);
+  });
+}
+
+function svgDataUri(text) {
+  // simple placeholder SVG icon as data URI
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='192' height='192' viewBox='0 0 24 24'><rect width="24" height="24" fill="#1e88e5"/><text x="12" y="16" font-size="10" fill="#fff" text-anchor="middle" font-family="Arial">WEB</text></svg>`;
+  return 'data:image/svg+xml;base64,' + btoa(svg);
+}
+
+function createAndDownloadLauncher(targetPath) {
+  // manifest object
+  const manifest = {
+    name: `Open ${targetPath}`,
+    short_name: targetPath.replace(/\.\w+$/, ''),
+    start_url: targetPath,
+    display: "fullscreen",
+    background_color: "#ffffff",
+    theme_color: "#1e88e5",
+    icons: [
+      { src: svgDataUri('icon'), sizes: "192x192", type: "image/svg+xml" }
+    ]
+  };
+
+  // encode manifest as data URI
+  const manifestDataUri = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifest));
+
+  // apple-touch-icon and svg icon
+  const iconDataUri = svgDataUri();
+
+  // Launcher HTML — when installed this page will open with the manifest start_url (set above).
+  const launcherHtml = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Launcher for ${escapeHtml(targetPath)}</title>
+
+<!-- Manifest for Android/Chrome and other browsers -->
+<link rel="manifest" href="${manifestDataUri}">
+
+<!-- iOS webclip meta tags -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="${iconDataUri}">
+
+<style>body{font-family:system-ui,Arial;text-align:center;padding:40px}a.button{display:inline-block;padding:12px 18px;border-radius:8px;background:#1e88e5;color:#fff;text-decoration:none}</style>
+</head>
+<body>
+  <h2>Launcher for ${escapeHtml(targetPath)}</h2>
+  <p>To install as a PWA / webclip:</p>
+  <ol style="text-align:left;display:inline-block">
+    <li>Open the menu in your browser (⋮ or share icon).</li>
+    <li>Choose "Add to Home screen" (or "Install app").</li>
+    <li>Open it from your home screen — it should open fullscreen to the target page.</li>
+  </ol>
+  <p style="margin-top:18px"><a class="button" href="${targetPath}">Open page now</a></p>
+</body>
+</html>`;
+
+  // create blob and trigger download
+  const blob = new Blob([launcherHtml], { type: 'text/html' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const fname = `launcher-${sanitizeFileName(targetPath)}.html`;
+  a.download = fname;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// helpers
+function sanitizeFileName(path) {
+  return path.replace(/[^a-z0-9\-_\.]/ig, '-').slice(0,120);
+}
+function escapeHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+(async function init(){
+  // first try files.json
+  let files = await tryListFromFilesJson();
+  if (!files || files.length === 0) {
+    // fallback to directory listing parsing
+    files = await tryListFromDirectory();
+  }
+  // final fallback: search common files in folder
+  if (!files || files.length === 0) {
+    const common = ['index.html','index.htm','page.html','home.html'];
+    // check which ones exist
+    const existing = [];
+    for (const f of common) {
+      try {
+        const r = await fetch(f, { method:'HEAD' });
+        if (r.ok) existing.push(f);
+      } catch(e){}
+    }
+    files = existing;
+  }
+  renderList(files || []);
+})();
+</script>
+</body>
+</html>
